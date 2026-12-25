@@ -1,62 +1,136 @@
-import { $, $$, M, esc, plot, layout, MODEL, MODEL_KEYS, fmt } from '../ui.js';
+import { $, $$, M, esc, plot, layout, MODEL, MODEL_KEYS, COLOR, num, pm, setTex, pframe, renderMath, tickName } from '../ui.js';
 import { checkJob, LIMITS, BUDGET_MS } from '../../engine/limits.js';
+import { C, CT } from '../copy.js';
 
 let worker = null;
 
-// ------------------------------------------------------------------ static content (transcribed from the dissertation, Section 5.1)
+// ------------------------------------------------------------------ settings table (dissertation, Section 4.1.1)
 const PARAMS = [
-  ['Users, items, factors (U, I, K)', '100, 500, 50', 'Size of each synthetic dataset'],
-  ['Seed', '42', 'Base random seed'],
-  ['Gamma priors on θ and β', 'a = 0.3, b = 1.0', 'Shape and rate'],
-  ['Exposure prior (ZIP-MF, ZIP-HPF)', 'Beta(2, 3)', 'Prior mean 0.4'],
-  ['Hierarchical priors (a′, b′)', '3.0, 1.0', 'For the activity and popularity levels'],
-  ['Pooled exposure variances', 'σ²c = σ²d = 1.0', 'Prior variance of c and d'],
-  ['CAVI', '500 iterations max, tolerance 1e-4', 'Stops when the relative change in Θ falls below the tolerance'],
-  ['Gibbs', '300 burn-in, 400 kept', 'See the note below the table'],
-  ['Replication study', '50 datasets; 350 burn-in, 150 kept', 'Shorter chains per replicate'],
+  ['Size of each dataset', 'U=100,\\ I=500,\\ K=50', 'Listeners, tracks and hidden factors'],
+  ['Random seed', '42', 'The starting point of the random number generator'],
+  ['Starting belief for tastes and track characteristics', 'a=0.3,\\ b=1.0', 'A Gamma distribution: shape and rate'],
+  ['Starting belief for exposure (ZIP-MF, ZIP-HPF)', '\\mathrm{Beta}(2,\\,3)', 'An average exposure probability of 0.4'],
+  ['Overall levels (hierarchical models)', "a'=3.0,\\ b'=1.0", 'Gamma starting beliefs for listener activity and track popularity'],
+  ['Spread of the pooled exposure effects', '\\sigma_c^2=\\sigma_d^2=1.0', 'Variance of the listener and track exposure effects'],
+  ['CAVI', '500\\text{ steps at most},\\ 10^{-4}', 'Stops when the largest relative change in the tastes falls below the tolerance'],
+  ['Gibbs sampling', '300\\text{ warm-up},\\ 400\\text{ kept}', 'See the note below the table'],
+  ['Replication study', '50\\text{ datasets},\\ 350+150\\text{ draws}', 'Shorter runs for each of the 50 datasets'],
 ];
-const LAMBDA_REPL = [  // mean ± SD of lambda MSE over 50 replicates (Figure 4 labels)
-  ['PF', '4.39 ± 0.36', '1.69 ± 0.09', 'PF'], ['ZIP-MF', '4.64 ± 0.29', '4.08 ± 0.22', 'ZIPMF'], ['HPF', '86.82 ± 96.15', '7.10 ± 1.60', 'HPF'],
-  ['ZIP-HPF', '95.10 ± 80.41', '93.40 ± 74.35', 'ZIPHPF'], ['ZIP-HPF Pooled', '79.75 ± 47.53', '54.33 ± 31.96', 'ZIPHPF_Pooled'],
-];
-const PI_REPL = [  // mean ± SD of pi MSE over 50 replicates (Figure 6 labels)
-  ['ZIP-MF', '0.0339 ± 0.0002', '0.0339 ± 0.0002', 'ZIPMF'], ['ZIP-HPF', '0.0339 ± 0.0002', '0.0340 ± 0.0002', 'ZIPHPF'], ['ZIP-HPF Pooled', '0.0030 ± 0.0002', '0.0027 ± 0.0002', 'ZIPHPF_Pooled'],
-];
-// measured on the 500-user, 78,532-track matrix, MacBook Air, 24 GB (bench_gibbs.py; 5 iterations incl. setup)
+// Figure 4 labels in the submitted dissertation (mean rate error over 50 replicates), kept only for the comparison panel
+const DISS_FIG4 = { 'PF|CAVI': 4.39, 'PF|Gibbs': 1.69, 'ZIPMF|CAVI': 4.64, 'ZIPMF|Gibbs': 4.08, 'HPF|CAVI': 86.82, 'HPF|Gibbs': 7.10,
+  'ZIPHPF|CAVI': 95.10, 'ZIPHPF|Gibbs': 93.40, 'ZIPHPF_Pooled|CAVI': 79.75, 'ZIPHPF_Pooled|Gibbs': 54.33 };
+const DISS_TABLE2 = { cavi: [0.0651, 0.0067], gibbs: [0.0650, 0.0054] };      // Table 2: separate, pooled
+const ALGO_COL = { CAVI: '#8fb0ff', Gibbs: '#ffc15e' };
+// measured on the 500-listener, 78,532-track matrix, MacBook Air, 24 GB (bench_gibbs.py; 5 steps including set-up)
 const GIBBS = { K50: { PF: 1.0, HPF: 0.9, ZIPMF: 5.4, ZIPHPF: 5.4, ZIPHPF_Pooled: 9.6 }, K100: { PF: 1.7, HPF: 1.6, ZIPMF: 6.2, ZIPHPF: 6.0, ZIPHPF_Pooled: 9.4 } };
 const MEM = { K50: { PF: 2.1, HPF: 2.2, ZIPMF: 5.0, ZIPHPF: 5.0, ZIPHPF_Pooled: 5.9 }, K100: { PF: 2.6, HPF: 2.7, ZIPMF: 5.3, ZIPHPF: 5.6, ZIPHPF_Pooled: 6.5 } };
 const CAVI100 = [['PF', 72, '1:00', 0.83, true], ['HPF', 82, '1:09', 0.84, true], ['ZIPMF', 136, '7:52', 3.47, true], ['ZIPHPF', 200, '11:33', 3.47, true], ['ZIPHPF_Pooled', 500, '19:30', 2.34, false]];
 
 const swatch = (k) => `<span class="swatch" style="background:${MODEL[k].color}"></span>${MODEL[k].label}`;
+async function loadJSON(rel) { try { const r = await fetch(new URL(rel, import.meta.url)); return r.ok ? await r.json() : null; } catch { return null; } }
+function table(head, rows, numericFrom = 1) {
+  return `<div class="tablewrap"><table><thead><tr>${head.map((h, i) => `<th class="${i >= numericFrom ? 'n' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${i >= numericFrom ? 'n' : ''}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+const SYM = { lam: M('\\lambda'), pi: M('\\pi'), r2lam: M('R^2\\text{ of }\\log\\lambda') };
+const ratio = (a, b) => M(`${(a / b).toFixed(1)}\\times`);
+
+// ------------------------------------------------------------------ results from simulation.py's CSV files
+async function canonical(root) {
+  const [canon, iso, arrays] = await Promise.all([loadJSON('../../data/sim/canonical.json'), loadJSON('../../data/sim/isolation_replicated.json'), loadJSON('../../data/sim/base_run_arrays.json')]);
+  if (!canon) { root.innerHTML = '<p class="note warn">The result files were not found (data/sim/canonical.json). Run scripts/csv_to_site_json.py and copy the output into the site.</p>'; return; }
+  const raw = canon.replication_raw, sum = canon.replication_summary, nrep = canon.n_replicates;
+  const order = (m) => MODEL_KEYS.indexOf(m);
+  const sumRows = [...sum].sort((x, y) => order(x.model) - order(y.model) || (x.algo < y.algo ? -1 : 1));
+  const d = (x) => (x !== null && x < 0.1 ? 4 : 3);
+  const iso1 = Object.fromEntries(canon.isolation.map((r) => [(r.parametrisation.startsWith('Independent') ? 'ind|' : 'poo|') + r.algo, r.pi_mse]));
+  const isoRows = [
+    ['Re-run of the released script, CAVI, one dataset', iso1['ind|CAVI'], iso1['poo|CAVI']],
+    ['Re-run of the released script, Gibbs, one dataset', iso1['ind|Gibbs'], iso1['poo|Gibbs']],
+    ...(iso ? [[`${iso.n} fresh datasets, CAVI, average (the ratio ranged from ${iso.ratio_min.toFixed(0)} to ${iso.ratio_max.toFixed(0)} times)`, iso.independent_mean, iso.pooled_mean]] : []),
+    ['Dissertation Table 2, CAVI', ...DISS_TABLE2.cavi], ['Dissertation Table 2, Gibbs', ...DISS_TABLE2.gibbs],
+  ];
+  const misGroups = {}; canon.misspecification.forEach((r) => { const k = r.check + '|' + r.algo; (misGroups[k] = misGroups[k] || { check: r.check, algo: r.algo })[r.cell_group.startsWith('Y=0') ? 'z' : 'p'] = r.mean_pi_hat; });
+  const diffRows = Object.entries(DISS_FIG4).map(([k, v]) => { const [m, a] = k.split('|'), r = sum.find((x) => x.model === m && x.algo === a); return [swatch(m), a, num(v, 2), num(r.lambda_mse_mean, 2), num((r.lambda_mse_mean / v - 1) * 100, 1) + M('\\%')]; });
+  root.innerHTML = `
+    <h3>${CT('sim.box.title')}</h3><div class="prose">${C('sim.box.intro')}</div>
+    <div class="grid2"><div class="card">${pframe('bx-lam', `Error in the average play rate ${M('\\lambda')}, on a logarithmic scale`, 'tall')}</div><div class="card">${pframe('bx-pi', `Error in the exposure probability ${M('\\pi')}`, 'tall')}</div></div>
+    <div class="card" style="margin-top:16px">${pframe('bx-r2', `R-squared between the estimated and true ${M('\\log\\lambda')} (higher is better)`)}</div>
+
+    <h3 style="margin-top:30px">${CT('sim.avg.title')}</h3><div class="prose">${C('sim.avg.intro')}</div>
+    ${table(['Model', 'Method', `Error in ${SYM.lam}`, `Error in ${SYM.pi}`, SYM.r2lam], sumRows.map((r) => [swatch(r.model), r.algo, pm(r.lambda_mse_mean, r.lambda_mse_sd, d(r.lambda_mse_mean)), pm(r.pi_mse_mean, r.pi_mse_sd, 4), pm(r.log_lambda_r2_mean, r.log_lambda_r2_sd, 3)]), 2)}
+    <div class="note" style="margin-top:12px">${C('sim.avg.read')}</div>
+
+    <h3 style="margin-top:30px">${CT('sim.iso.title')}</h3><div class="prose">${C('sim.iso.intro')}</div>
+    ${table(['Run', 'Separate exposure for every pair', 'Pooled exposure', 'How many times smaller'], isoRows.map((r) => [esc(r[0]), num(r[1], 4), num(r[2], 4), ratio(r[1], r[2])]))}
+
+    <h3 style="margin-top:30px">${CT('sim.mis.title')}</h3><div class="prose">${C('sim.mis.intro')}</div>
+    ${table(['Model and data', 'Method', 'Average for empty entries', 'Average for played entries'], Object.values(misGroups).map((r) => [esc(r.check), r.algo, num(r.z, 3), num(r.p, 3)]), 2)}
+
+    <h3 style="margin-top:30px">${CT('sim.close.title')}</h3><div class="prose">${C('sim.close.intro')}</div>
+    <div id="arrays"></div>
+    <div class="note warn" style="margin-top:16px">${C('sim.init.note')}</div>
+    <details><summary>${CT('sim.diff.summary')}</summary><div class="prose">${C('sim.diff.intro')}</div>
+      ${table(['Model', 'Method', 'Dissertation', 'Re-run', 'Difference'], diffRows, 2)}
+      <div class="prose" style="margin-top:12px">${C('sim.diff.outro')}</div></details>`;
+  const algos = ['CAVI', 'Gibbs'];
+  const box = (id, metric, log) => plot(root.querySelector('#' + id), algos.map((a) => {
+    const rows = raw.filter((r) => r.algo === a && r[metric] !== null && r[metric] !== undefined).sort((x, y) => order(x.model) - order(y.model));
+    return { type: 'box', name: a === 'CAVI' ? 'CAVI (fast, approximate)' : 'Gibbs (exact)', x: rows.map((r) => tickName(r.model)), y: rows.map((r) => r[metric]), boxpoints: 'all', jitter: 0.5, pointpos: 0,
+      marker: { color: ALGO_COL[a], size: 3, opacity: 0.55 }, line: { color: ALGO_COL[a], width: 1.5 }, fillcolor: 'rgba(0,0,0,0)', hoverinfo: 'skip' };
+  }), layout({ boxmode: 'group', showlegend: true, yaxis: log ? { type: 'log', title: 'mean squared error' } : { title: metric === 'log_lambda_r2' ? 'R-squared' : 'mean squared error' }, margin: { l: 62, r: 10, t: 10, b: 96 } }, { cat: true }));
+  await Promise.all([box('bx-lam', 'lambda_mse', true), box('bx-pi', 'pi_mse', false), box('bx-r2', 'log_lambda_r2', false)]);
+  arrayExplorer(root.querySelector('#arrays'), arrays);
+}
+
+function arrayExplorer(root, arrays) {
+  if (!arrays) { root.innerHTML = '<p class="muted">The scatter data have not been exported yet (scripts/base_run_arrays.py).</p>'; return; }
+  const keys = Object.keys(arrays.fits), nice = (k) => { const [m, a] = k.split('|'); return `${MODEL[m].label}, ${a === 'CAVI' ? 'CAVI' : a === 'Gibbs' ? 'Gibbs' : 'CAVI from a random start'}`; };
+  root.innerHTML = `<label class="field" for="arr-sel">Choose a fit</label><select id="arr-sel" style="width:min(100%,420px)">${keys.map((k) => `<option value="${esc(k)}">${esc(nice(k))}</option>`).join('')}</select>
+    <p class="note" id="arr-note" style="margin-top:12px"></p>
+    <div class="grid3">${pframe('ar-l', `Estimated against true ${M('\\log\\lambda')}`, 'tall')}${pframe('ar-p', `Estimated against true ${M('\\pi')}`, 'tall')}${pframe('ar-t', 'Objective score at each step', 'tall')}</div>
+    ${keys.some((k) => k.endsWith('|Gibbs')) ? '' : '<p class="muted">Gibbs fits are not in this export yet (run scripts/base_run_arrays.py without --cavi-only).</p>'}`;
+  renderMath(root);
+  const sel = root.querySelector('#arr-sel');
+  const draw = () => {
+    const k = sel.value, r = arrays.fits[k], [m] = k.split('|'), col = MODEL[m].color;
+    const note = root.querySelector('#arr-note');
+    note.innerHTML = `Error in ${SYM.lam}: ${num(r.lambda_mse, 3)}. ${SYM.r2lam}: ${num(r.log_lambda_r2, 3)}.${r.pi_mse !== undefined ? ` Error in ${SYM.pi}: ${num(r.pi_mse, 4)}.` : ''} ${r.trace.length} steps${k.endsWith('|CAVI') ? ', starting with every factor identical, as in the dissertation' : k.includes('random') ? ', which reached the 500-step limit' : ''}.`;
+    renderMath(note);
+    const L = r.lambda_points, lo = Math.min(...L.map((p) => Math.min(p[0], p[1]))), hi = Math.max(...L.map((p) => Math.max(p[0], p[1])));
+    const sc = (pts) => ({ x: pts.map((p) => p[0]), y: pts.map((p) => p[1]), mode: 'markers', type: 'scattergl', marker: { size: 3, color: col, opacity: 0.4 }, hoverinfo: 'skip' });
+    const diag = (a, b) => ({ x: [a, b], y: [a, b], mode: 'lines', line: { color: '#a8accb', dash: 'dot', width: 1 }, hoverinfo: 'skip' });
+    plot(root.querySelector('#ar-l'), [sc(L), diag(lo, hi)], layout({ xaxis: { title: 'true value' }, yaxis: { title: 'estimate' } }));
+    if (r.pi_points) plot(root.querySelector('#ar-p'), [sc(r.pi_points), diag(0, 1)], layout({ xaxis: { title: 'true value', range: [0, 1] }, yaxis: { title: 'estimate', range: [0, 1] } }));
+    else root.querySelector('#ar-p').innerHTML = '<p class="muted" style="padding:24px">This model has no exposure probability.</p>';
+    plot(root.querySelector('#ar-t'), [{ x: r.trace.map((_, i) => i + 1), y: r.trace, mode: 'lines', line: { color: col, width: 2 }, hoverinfo: 'skip' }], layout({ xaxis: { title: 'step' }, yaxis: { title: 'objective score' } }));
+  };
+  sel.addEventListener('change', draw); draw();
+}
 
 // ------------------------------------------------------------------ sandbox
 function sandbox(root) {
   const st = { models: ['ZIPHPF', 'ZIPHPF_Pooled'], algo: 'CAVI', data: 'ZIPHPF_Pooled', U: 60, I: 200, K: 15, seed: 42, caviIters: 200, burn: 100, keep: 100, running: false };
+  const range = (id, label, min, max, step) => `<label class="field" id="f-${id}">${label} <span class="val" id="v-${id}"></span><input type="range" id="s-${id}" min="${min}" max="${max}" step="${step}"></label>`;
   root.innerHTML = `
   <div class="card">
     <div class="pillrow" role="group" aria-label="Presets">
-      <button class="pill" type="button" data-preset="exposure">Exposure recovery demo</button>
-      <button class="pill" type="button" data-preset="all">Five models on their own data</button>
+      <button class="pill" type="button" data-preset="exposure">Exposure recovery demonstration</button>
+      <button class="pill" type="button" data-preset="all">All five models on their own data</button>
     </div>
     <div class="grid2" style="margin-top:18px">
       <div>
         <label class="field" for="sb-data">Data generated by</label>
-        <select id="sb-data">${[['own', 'Each fitted model\'s own process'], ...MODEL_KEYS.map((k) => [k, MODEL[k].label])].map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
+        <select id="sb-data">${[['own', "Each fitted model's own assumptions"], ...MODEL_KEYS.map((k) => [k, MODEL[k].label])].map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
         <p class="field" style="margin:16px 0 8px;font-weight:700;font-size:.95rem">Models to fit</p>
-        <div class="pillrow" id="sb-models">${MODEL_KEYS.map((k) => `<button class="pill" type="button" data-model="${k}" aria-pressed="false">${MODEL[k].label}</button>`).join('')}</div>
-        <p class="field" style="margin:16px 0 8px;font-weight:700;font-size:.95rem">Algorithm</p>
+        <div class="pillrow" id="sb-models">${MODEL_KEYS.map((k) => `<button class="pill" type="button" data-model="${k}" aria-pressed="false" title="${esc(MODEL[k].full)}">${MODEL[k].label}</button>`).join('')}</div>
+        <p class="field" style="margin:16px 0 8px;font-weight:700;font-size:.95rem">Fitting method</p>
         <div class="pillrow" id="sb-algo"><button class="pill" type="button" data-algo="CAVI" aria-pressed="true">CAVI</button><button class="pill" type="button" data-algo="Gibbs" aria-pressed="false">Gibbs</button></div>
       </div>
       <div>
-        <label class="field">Users <span class="val" id="v-U"></span><input type="range" id="s-U" min="${LIMITS.U.min}" max="${LIMITS.U.max}" step="5"></label>
-        <label class="field">Items <span class="val" id="v-I"></span><input type="range" id="s-I" min="${LIMITS.I.min}" max="${LIMITS.I.max}" step="10"></label>
-        <label class="field">Latent factors K <span class="val" id="v-K"></span><input type="range" id="s-K" min="${LIMITS.K.min}" max="${LIMITS.K.max}" step="1"></label>
-        <label class="field" id="f-cavi">CAVI iterations (maximum) <span class="val" id="v-C"></span><input type="range" id="s-C" min="${LIMITS.caviIters.min}" max="${LIMITS.caviIters.max}" step="10"></label>
-        <div id="f-gibbs" hidden>
-          <label class="field">Burn-in <span class="val" id="v-B"></span><input type="range" id="s-B" min="${LIMITS.gibbsBurn.min}" max="${LIMITS.gibbsBurn.max}" step="10"></label>
-          <label class="field">Kept samples <span class="val" id="v-S"></span><input type="range" id="s-S" min="${LIMITS.gibbsKeep.min}" max="${LIMITS.gibbsKeep.max}" step="10"></label>
-        </div>
-        <label class="field" for="s-seed">Seed</label><input type="number" id="s-seed" min="1" max="99999" step="1" style="width:8em">
+        ${range('U', 'Listeners', LIMITS.U.min, LIMITS.U.max, 5)}${range('I', 'Tracks', LIMITS.I.min, LIMITS.I.max, 10)}${range('K', `Hidden factors ${M('K')}`, LIMITS.K.min, LIMITS.K.max, 1)}
+        ${range('C', 'Steps (at most)', LIMITS.caviIters.min, LIMITS.caviIters.max, 10)}
+        <div id="f-gibbs" hidden>${range('B', 'Warm-up draws', LIMITS.gibbsBurn.min, LIMITS.gibbsBurn.max, 10)}${range('S', 'Kept draws', LIMITS.gibbsKeep.min, LIMITS.gibbsKeep.max, 10)}</div>
+        <label class="field" for="s-seed">Random seed</label><input type="number" id="s-seed" min="1" max="99999" step="1" style="width:8em">
       </div>
     </div>
     <p id="sb-est" class="muted" aria-live="polite"></p>
@@ -68,17 +142,18 @@ function sandbox(root) {
     </div>
     <div class="progress" aria-hidden="true"><div id="sb-bar"></div></div>
   </div>
+  <div id="sb-warn" class="note warn" style="margin-top:16px" hidden>${C('sim.gibbs.warning')}</div>
   <div id="sb-results" class="grid2" style="margin-top:16px"></div>`;
+  renderMath(root);
 
   const q = (s) => $(root, s);
+  const IDS = [['U', 'U'], ['I', 'I'], ['K', 'K'], ['C', 'caviIters'], ['B', 'burn'], ['S', 'keep']];
   const sync = () => {
-    q('#v-U').textContent = st.U; q('#v-I').textContent = st.I; q('#v-K').textContent = st.K; q('#v-C').textContent = st.caviIters;
-    q('#v-B').textContent = st.burn; q('#v-S').textContent = st.keep;
-    for (const [id, key] of [['s-U', 'U'], ['s-I', 'I'], ['s-K', 'K'], ['s-C', 'caviIters'], ['s-B', 'burn'], ['s-S', 'keep'], ['s-seed', 'seed']]) q('#' + id).value = st[key];
-    q('#sb-data').value = st.data;
+    for (const [id, key] of IDS) { setTex(q('#v-' + id), String(st[key])); q('#s-' + id).value = st[key]; }
+    q('#s-seed').value = st.seed; q('#sb-data').value = st.data;
     for (const b of $$(root, '[data-model]')) b.setAttribute('aria-pressed', String(st.models.includes(b.dataset.model)));
     for (const b of $$(root, '[data-algo]')) b.setAttribute('aria-pressed', String(b.dataset.algo === st.algo));
-    q('#f-cavi').hidden = st.algo !== 'CAVI'; q('#f-gibbs').hidden = st.algo !== 'Gibbs';
+    q('#f-C').hidden = st.algo !== 'CAVI'; q('#f-gibbs').hidden = st.algo !== 'Gibbs'; q('#sb-warn').hidden = st.algo !== 'Gibbs';
     validate();
   };
   function validate() {
@@ -89,12 +164,13 @@ function sandbox(root) {
       if (!c.ok) c.errors.forEach((e) => errs.add(e)); else total += c.estMs;
     }
     q('#sb-err').textContent = [...errs].join(' ');
-    q('#sb-est').textContent = errs.size ? '' : `Estimated time about ${(total / 1000).toFixed(1)} s on a fast laptop; phones are usually 2 to 4 times slower. Largest allowed run is capped near ${(BUDGET_MS / 1000).toFixed(1)} s per model.`;
+    q('#sb-est').innerHTML = errs.size ? '' : `Estimated time: ${total < 100 ? 'under ' + M('0.1') : 'about ' + M((total / 1000).toFixed(1))} seconds on a fast laptop. Phones are usually 2 to 4 times slower. Each model is limited to roughly ${M((BUDGET_MS / 1000).toFixed(1))} seconds.`;
+    renderMath(q('#sb-est'));
     q('#sb-run').disabled = st.running || errs.size > 0;
     return errs.size === 0;
   }
-  for (const [id, key] of [['s-U', 'U'], ['s-I', 'I'], ['s-K', 'K'], ['s-C', 'caviIters'], ['s-B', 'burn'], ['s-S', 'keep'], ['s-seed', 'seed']]) {
-    q('#' + id).addEventListener('input', (e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v)) st[key] = v; sync(); });
+  for (const [id, key] of [...IDS, ['seed', 'seed']]) {
+    q('#s-' + id).addEventListener('input', (e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v)) st[key] = v; sync(); });
   }
   q('#sb-data').addEventListener('change', (e) => { st.data = e.target.value; sync(); });
   q('#sb-models').addEventListener('click', (e) => { const b = e.target.closest('[data-model]'); if (!b) return; const m = b.dataset.model; st.models = st.models.includes(m) ? st.models.filter((x) => x !== m) : MODEL_KEYS.filter((k) => st.models.includes(k) || k === m); sync(); });
@@ -116,7 +192,7 @@ function sandbox(root) {
   }
   function onMsg(e) {
     const m = e.data;
-    if (m.type === 'progress') { bar.style.width = `${((m.job + m.iter / m.maxIter) / m.jobs) * 100}%`; status.textContent = `${MODEL[st.models[m.job]].label}: ${m.phase ? m.phase + ' ' : 'iteration '}${m.iter} of ${m.maxIter}`; }
+    if (m.type === 'progress') { bar.style.width = `${((m.job + m.iter / m.maxIter) / m.jobs) * 100}%`; status.textContent = `${MODEL[st.models[m.job]].label}: ${m.phase ? m.phase + ' draw ' : 'step '}${m.iter} of ${m.maxIter}`; }
     else if (m.type === 'jobdone') addCard(m.result);
     else if (m.type === 'done') { bar.style.width = '100%'; status.textContent = 'Finished.'; setRunning(false); }
     else if (m.type === 'cancelled') { status.textContent = 'Cancelled.'; setRunning(false); }
@@ -124,7 +200,7 @@ function sandbox(root) {
   }
   q('#sb-run').addEventListener('click', () => {
     if (!validate()) return;
-    out.innerHTML = ''; bar.style.width = '0'; status.textContent = 'Starting…'; q('#sb-err').textContent = '';
+    out.innerHTML = ''; bar.style.width = '0'; status.textContent = 'Starting...'; q('#sb-err').textContent = '';
     let w; try { w = ensureWorker(); } catch (e) { q('#sb-err').textContent = 'This browser cannot run the simulation worker.'; return; }
     w.onmessage = onMsg;
     setRunning(true);
@@ -136,85 +212,75 @@ function sandbox(root) {
   function addCard(r) {
     const id = `${r.model}-${r.algo}-${out.children.length}`, mt = r.metrics, col = MODEL[r.model].color;
     const card = document.createElement('article'); card.className = 'card';
+    const stopped = r.converged === true ? ' (settled)' : r.converged === false ? ' (reached the step limit)' : '';
     card.innerHTML = `<h3><span class="swatch" style="background:${col}"></span>${MODEL[r.model].label} <span class="muted" style="font-weight:500">${r.algo}${r.dataModel !== r.model ? ', data from ' + MODEL[r.dataModel].label : ''}</span></h3>
-      <dl class="kv"><dt>λ mean squared error</dt><dd>${fmt(mt.lambdaMSE, 3)}</dd><dt>log λ R² (vs 45° line)</dt><dd>${fmt(mt.logLambdaR2, 3)}</dd>
-      ${mt.piMSE !== undefined ? `<dt>π mean squared error</dt><dd>${fmt(mt.piMSE, 4)}</dd><dt>π R²</dt><dd>${fmt(mt.piR2, 3)}</dd>` : ''}
-      <dt>${r.algo === 'CAVI' ? 'iterations' : 'draws'}</dt><dd>${r.nIter}${r.converged === true ? ' (converged)' : r.converged === false ? ' (hit the cap)' : ''}</dd><dt>time</dt><dd>${(r.ms / 1000).toFixed(2)} s</dd></dl>
+      <dl class="kv"><dt>Error in ${SYM.lam}</dt><dd>${num(mt.lambdaMSE, 3)}</dd><dt>${SYM.r2lam}</dt><dd>${num(mt.logLambdaR2, 3)}</dd>
+      ${mt.piMSE !== undefined ? `<dt>Error in ${SYM.pi}</dt><dd>${num(mt.piMSE, 4)}</dd><dt>${M('R^2')} of ${SYM.pi}</dt><dd>${num(mt.piR2, 3)}</dd>` : ''}
+      <dt>${r.algo === 'CAVI' ? 'Steps' : 'Draws'}</dt><dd>${M(String(r.nIter))}${stopped}</dd><dt>Time taken</dt><dd>${M((r.ms / 1000).toFixed(2))} seconds</dd></dl>
       ${r.piNote ? `<p class="note">${esc(r.piNote)}.</p>` : ''}
-      <div class="plot" id="${id}-l" role="img" aria-label="Estimated against true log rate"></div>
-      ${r.piPoints ? `<div class="plot" id="${id}-p" role="img" aria-label="Estimated against true exposure probability"></div>` : ''}
-      <div class="plot" id="${id}-t" role="img" aria-label="Convergence trace"></div>`;
-    out.appendChild(card);
+      ${pframe(id + '-l', `Estimated against true ${M('\\log\\lambda')}`)}
+      ${r.piPoints ? pframe(id + '-p', `Estimated against true ${M('\\pi')}`) : ''}
+      ${pframe(id + '-t', 'Objective score at each step')}`;
+    out.appendChild(card); renderMath(card);
     const L = r.lambdaPoints, lo = Math.min(...L.map((p) => Math.min(p[0], p[1]))), hi = Math.max(...L.map((p) => Math.max(p[0], p[1])));
-    plot(card.querySelector(`#${id}-l`), [
-      { x: L.map((p) => p[0]), y: L.map((p) => p[1]), mode: 'markers', type: 'scattergl', marker: { size: 4, color: col, opacity: 0.45 }, hoverinfo: 'skip' },
-      { x: [lo, hi], y: [lo, hi], mode: 'lines', line: { color: '#b3b3b3', dash: 'dot', width: 1 }, hoverinfo: 'skip' }],
-      layout({ xaxis: { title: 'log true λ' }, yaxis: { title: 'log estimated λ' }, title: { text: 'Rate recovery', font: { size: 14 } } }));
-    if (r.piPoints) plot(card.querySelector(`#${id}-p`), [
-      { x: r.piPoints.map((p) => p[0]), y: r.piPoints.map((p) => p[1]), mode: 'markers', type: 'scattergl', marker: { size: 4, color: col, opacity: 0.45 }, hoverinfo: 'skip' },
-      { x: [0, 1], y: [0, 1], mode: 'lines', line: { color: '#b3b3b3', dash: 'dot', width: 1 }, hoverinfo: 'skip' }],
-      layout({ xaxis: { title: 'true exposure probability', range: [0, 1] }, yaxis: { title: 'estimated', range: [0, 1] }, title: { text: 'Exposure recovery', font: { size: 14 } } }));
-    plot(card.querySelector(`#${id}-t`), [{ x: r.trace.map((_, i) => i + 1), y: r.trace, mode: 'lines', line: { color: col, width: 2 } }],
-      layout({ xaxis: { title: 'iteration' }, yaxis: { title: r.algo === 'CAVI' ? 'surrogate objective' : 'log-likelihood' }, title: { text: 'Convergence', font: { size: 14 } },
-        shapes: r.algo === 'Gibbs' ? [{ type: 'line', x0: st.burn, x1: st.burn, yref: 'paper', y0: 0, y1: 1, line: { color: '#6b7a8f', dash: 'dash' } }] : [] }));
+    const sc = (pts) => ({ x: pts.map((p) => p[0]), y: pts.map((p) => p[1]), mode: 'markers', type: 'scattergl', marker: { size: 4, color: col, opacity: 0.45 }, hoverinfo: 'skip' });
+    const diag = (a, b) => ({ x: [a, b], y: [a, b], mode: 'lines', line: { color: '#a8accb', dash: 'dot', width: 1 }, hoverinfo: 'skip' });
+    plot(card.querySelector(`#${id}-l`), [sc(L), diag(lo, hi)], layout({ xaxis: { title: 'true value' }, yaxis: { title: 'estimate' } }));
+    if (r.piPoints) plot(card.querySelector(`#${id}-p`), [sc(r.piPoints), diag(0, 1)], layout({ xaxis: { title: 'true value', range: [0, 1] }, yaxis: { title: 'estimate', range: [0, 1] } }));
+    plot(card.querySelector(`#${id}-t`), [{ x: r.trace.map((_, i) => i + 1), y: r.trace, mode: 'lines', line: { color: col, width: 2 }, hoverinfo: 'skip' }],
+      layout({ xaxis: { title: 'step' }, yaxis: { title: r.algo === 'CAVI' ? 'objective score' : 'log-likelihood' },
+        shapes: r.algo === 'Gibbs' ? [{ type: 'line', x0: st.burn, x1: st.burn, yref: 'paper', y0: 0, y1: 1, line: { color: '#8b93c4', dash: 'dash' } }] : [] }));
   }
   sync();
 }
 
 // ------------------------------------------------------------------ page
-function table(head, rows, numericFrom = 1) {
-  return `<div class="tablewrap"><table><thead><tr>${head.map((h, i) => `<th class="${i >= numericFrom ? 'n' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${i >= numericFrom ? 'n' : ''}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-}
-
 function render(root) {
   root.innerHTML = `
   <section>
-    <h1 style="font-size:clamp(2rem,5vw,3.4rem)">Simulation: does the model recover the truth?</h1>
-    <p class="lede muted">On synthetic data the truth is known, so recovery can be measured. First the dissertation's settings and results, then a live sandbox you can run, then what it costs to scale.</p>
+    <h1 style="font-size:clamp(2rem,5vw,3.4rem)">${CT('sim.title')}</h1>
+    <div class="lede prose">${C('sim.intro')}</div>
   </section>
 
   <section>
-    <h2>Dissertation setup</h2>
-    ${table(['Setting', 'Value', 'Meaning'], PARAMS.map((p) => [p[0], `<span class="num">${esc(p[1])}</span>`, esc(p[2])]), 99)}
-    <p class="note warn" style="margin-top:12px"><strong>Burn-in note.</strong> The dissertation text (Section 4.1.1) and Figure 2 use 300 burn-in and 400 kept draws. The released script lists the two numbers the other way round (400 and 300). Totals are the same: 700 iterations.</p>
+    <h2>${CT('sim.setup.title')}</h2>
+    <div class="prose">${C('sim.setup.intro')}</div>
+    ${table(['Setting', 'Value', 'Meaning'], PARAMS.map((p) => [esc(p[0]), M(p[1]), esc(p[2])]), 99)}
+    <div class="note warn" style="margin-top:12px">${C('sim.setup.burn')}</div>
+  </section>
+
+  <section id="canon-section">
+    <h2>${CT('sim.results.title')}</h2>
+    <div class="prose">${C('sim.results.intro')}</div>
+    <div id="canon"><p class="muted">Loading the results...</p></div>
   </section>
 
   <section>
-    <h2>Dissertation results</h2>
-    <p class="muted">Numbers transcribed from the dissertation (Section 5.1). Scatter plots and box plots will appear here once the result files are added.</p>
-    <div class="grid2">
-      <div><h3>Rate recovery, 50 replicate datasets</h3><p class="muted">Mean ± SD of λ mean squared error.</p>${table(['Model', 'CAVI', 'Gibbs'], LAMBDA_REPL.map((r) => [swatch(r[3]), r[1], r[2]]))}</div>
-      <div><h3>Exposure recovery, 50 replicate datasets</h3><p class="muted">Mean ± SD of π mean squared error. Lower is better.</p>${table(['Model', 'CAVI', 'Gibbs'], PI_REPL.map((r) => [swatch(r[3]), r[1], r[2]]))}</div>
-    </div>
-    <p class="note" style="margin-top:12px"><strong>What the numbers say.</strong> With an independent Beta(2, 3) prior, ZIP-MF and ZIP-HPF stay stuck: the posterior mean of π can only sit between 0.333 and 0.5, which is why their error is the same across all 50 datasets. The pooled model reaches 0.0030 (CAVI) and 0.0027 (Gibbs), roughly 11 to 12 times lower. Hierarchical models have much higher and more variable rate error than PF, and pooling reduces it only partly.</p>
-    <p class="note warn" style="margin-top:12px"><strong>Re-run caveat.</strong> The dissertation's CAVI starts every factor identically, so floating-point noise decides which solution it reaches. A re-run with a random start gave a PF rate R² of 0.48 against the reported 0.43. The sandbox below uses a random start.</p>
-  </section>
-
-  <section>
-    <h2>Run it yourself</h2>
-    <p>This runs in your browser, in JavaScript, on small synthetic datasets. Sizes are capped so a run takes a few seconds. Smaller data means less to pool over, so the gap between pooled and independent exposure is smaller than in the dissertation's 100 x 500 setting (about 2 to 4 times in my checks, against 9 to 12 times). The JavaScript CAVI matches the dissertation's Python to numerical precision when both start from the same point; Gibbs matches it statistically, not draw for draw.</p>
+    <h2>${CT('sim.sandbox.title')}</h2>
+    <div class="prose">${C('sim.sandbox.intro')}${C('sim.sandbox.how')}${C('sim.sandbox.engine')}</div>
     <div id="sandbox"></div>
   </section>
 
   <section>
-    <h2>What it costs to scale</h2>
-    <p>Measured on 500 listeners and 78,532 tracks (a MacBook Air with 24 GB of memory), the Last.fm refit used on the next page. Gibbs figures are seconds per iteration, from 5 iterations including setup.</p>
+    <h2>${CT('sim.scale.title')}</h2>
+    <div class="prose">${C('sim.scale.intro')}</div>
     <div class="grid2">
-      <div class="card"><div class="plot tall" id="scale-plot" role="img" aria-label="Gibbs seconds per iteration by model at K equals 50 and K equals 100"></div></div>
-      <div>${table(['Model', 'Memory K=50', 'Memory K=100'], MODEL_KEYS.map((k) => [swatch(k), MEM.K50[k].toFixed(1) + ' GB', MEM.K100[k].toFixed(1) + ' GB']))}
-        <p class="muted" style="margin-top:8px;font-size:.92rem">Memory is the peak so far within one process, so later models include earlier ones.</p></div>
+      <div class="card">${pframe('scale-plot', 'Seconds per Gibbs step, by model and number of hidden factors', 'tall')}</div>
+      <div>${table(['Model', 'Memory, 50 factors', 'Memory, 100 factors'], MODEL_KEYS.map((k) => [swatch(k), num(MEM.K50[k], 1) + ' GB', num(MEM.K100[k], 1) + ' GB']))}
+        <p class="muted" style="margin-top:8px;font-size:.92rem">${CT('sim.mem.note')}</p></div>
     </div>
-    <p style="margin-top:16px"><strong>Reading it.</strong> Doubling K from 50 to 100 raised PF and HPF cost by 70 to 80%, but ZIP-MF and ZIP-HPF by only 11 to 15% and Pooled not at all. My reading: the zero-inflated models spend their time on work over every user-track cell (about 39 million of them), not on the factor dimension. That is why scaling them needs a sparse gate rather than fewer factors.</p>
-    <h3>CAVI at K = 100</h3>
-    ${table(['Model', 'Iterations', 'Wall time', 'Seconds per iteration', 'Stopped by'], CAVI100.map((r) => [swatch(r[0]), r[1], r[2], r[3].toFixed(2), r[4] ? 'tolerance' : 'iteration cap']))}
-    <p class="muted" style="margin-top:8px;font-size:.92rem">One run each, tolerance 1e-6 on the relative ELBO change, cap 500. The Pooled model hit the cap with its objective still rising slowly, so its CAVI fit is not fully converged.</p>
+    <div class="note" style="margin-top:16px">${C('sim.scale.read')}</div>
+    <h3 style="margin-top:28px">${CT('sim.cavi.title')}</h3>
+    ${table(['Model', 'Steps', 'Wall time (minutes:seconds)', 'Seconds per step', 'Stopped because'], CAVI100.map((r) => [swatch(r[0]), M(String(r[1])), M(r[2].replace(':', '\\!:\\!')), num(r[3], 2), r[4] ? 'it settled' : 'it hit the step limit']), 1)}
+    <p class="muted" style="margin-top:8px;font-size:.95rem">${CT('sim.cavi.note')}</p>
   </section>`;
   sandbox($(root, '#sandbox'));
   const ks = MODEL_KEYS;
-  return plot($(root, '#scale-plot'), [
-    { x: ks.map((k) => MODEL[k].label), y: ks.map((k) => GIBBS.K50[k]), type: 'bar', name: 'K = 50', marker: { color: '#6b7a8f' } },
-    { x: ks.map((k) => MODEL[k].label), y: ks.map((k) => GIBBS.K100[k]), type: 'bar', name: 'K = 100', marker: { color: '#b388ff' } }],
-    layout({ barmode: 'group', showlegend: true, yaxis: { title: 'seconds per Gibbs iteration' }, margin: { l: 56, r: 10, t: 20, b: 80 } }));
+  renderMath(root);
+  return Promise.all([canonical($(root, '#canon')), plot($(root, '#scale-plot'), [
+    { x: ks.map(tickName), y: ks.map((k) => GIBBS.K50[k]), type: 'bar', name: '50 hidden factors', marker: { color: '#8b93c4' }, hoverinfo: 'skip' },
+    { x: ks.map(tickName), y: ks.map((k) => GIBBS.K100[k]), type: 'bar', name: '100 hidden factors', marker: { color: COLOR.violet }, hoverinfo: 'skip' }],
+    layout({ barmode: 'group', showlegend: true, yaxis: { title: 'seconds per step' }, margin: { l: 56, r: 10, t: 10, b: 84 } }, { cat: true }))]);
 }
 function cleanup() { if (worker) { worker.terminate(); worker = null; } }
 export default { title: 'Simulation', render, cleanup };

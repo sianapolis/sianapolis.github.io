@@ -1,6 +1,7 @@
-# Exposure-aware music recommendation: portfolio site (v0.1)
+# Exposure-aware recommendation: portfolio site (v0.3)
 
     site/        the website. This is what you deploy.
+    scripts/     turn simulation CSVs / re-runs into the JSON files in site/data/sim (not deployed)
     tests/       validation: engine vs your Python, sampler tests, headless page tests (not deployed)
     README.md
 
@@ -21,13 +22,22 @@ Do not double-click index.html: browsers block modules and workers for local fil
 3. Repo Settings, Pages, "Deploy from a branch", branch `main`, folder `/ (root)`.
 The site appears at https://sianapolis.github.io/ within a couple of minutes. To update, edit, commit and push.
 
+## Edit the wording
+All prose is in `site/content/copy.md`. See `EDITING.md` for how to edit it, check it and publish it.
+
 ## Replace the placeholders
-* Bio, headline, links: `site/js/pages/about.js` (the `PROFILE` block at the top).
+* Bio and headline: `site/content/copy.md` (`about.bio`, `about.headline`). Name and links: `site/js/pages/about.js` (the `PROFILE` block).
 * CV: save your amended PDF as `site/assets/CV.pdf` (it currently holds a placeholder page).
 * Portrait: the circle with initials in `about.js`; swap in an `<img>` when you have one.
 * The dissertation PDF is not included, by design.
 
+## Updating the simulation results
+    python scripts/csv_to_site_json.py --csv-dir /path/to/csvs --out site/data/sim/canonical.json
+    python scripts/isolation_replicate.py --sim /path/to/simulation.py --n 50        # about 1 minute
+    python scripts/base_run_arrays.py --sim /path/to/simulation.py --random-start    # CAVI only; add Gibbs by dropping --cavi-only
+
 ## Tests
+    node tests/check_copy.mjs                                   # checks the wording file (fast, no Python needed)
     npm install
     SIM_PY=/path/to/simulation.py node tests/run_all.mjs      # needs python3 with numpy, scipy, polyagamma, tqdm
 What they cover: samplers (including Polya-Gamma), the JS CAVI against your original Python from an identical start, Gibbs against

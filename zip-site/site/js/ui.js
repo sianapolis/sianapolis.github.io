@@ -33,28 +33,42 @@ export async function plot(el, data, lay) {
   try { const P = await loadPlotly(); P.react(el, data, lay, PLOT_CONFIG); }
   catch (e) { el.innerHTML = '<p class="err">The plot could not be drawn: ' + esc(e.message || e) + '</p>'; }
 }
-export function layout(extra = {}) {
+const NUMFONT = 'KaTeX_Main, "Latin Modern Math", "Times New Roman", serif', WORDFONT = 'Figtree, system-ui, sans-serif';
+// Plot text policy: tick numbers use the KaTeX font; axis titles are plain words. Anything with a maths symbol goes in an HTML
+// caption above the plot (typeset by KaTeX), never inside Plotly.  opts.cat: the x axis shows words (e.g. model names).
+export function layout(extra = {}, opts = {}) {
+  const axis = (a = {}, words) => {
+    const { title, ...rest } = a;
+    return { gridcolor: COLOR.grid, zerolinecolor: '#343a66', linecolor: '#343a66', tickfont: { family: words ? WORDFONT : NUMFONT, size: 14, color: COLOR.text }, ...rest,
+      ...(title ? { title: { text: typeof title === 'string' ? title : title.text, font: { family: WORDFONT, size: 13, color: COLOR.text } } } : {}) };
+  };
+  const { xaxis, yaxis, ...rest } = extra;
   return {
-    paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
-    font: { family: 'Figtree, system-ui, sans-serif', color: '#b3b3b3', size: 13 },
-    margin: { l: 52, r: 16, t: 28, b: 46 },
-    xaxis: { gridcolor: '#2a2a2a', zerolinecolor: '#3a3a3a', linecolor: '#3a3a3a', ...(extra.xaxis || {}) },
-    yaxis: { gridcolor: '#2a2a2a', zerolinecolor: '#3a3a3a', linecolor: '#3a3a3a', ...(extra.yaxis || {}) },
-    legend: { orientation: 'h', y: -0.25 }, showlegend: false,
-    ...Object.fromEntries(Object.entries(extra).filter(([k]) => k !== 'xaxis' && k !== 'yaxis')),
+    paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: { family: WORDFONT, color: COLOR.text, size: 13 },
+    margin: { l: 58, r: 16, t: 14, b: 50 }, legend: { orientation: 'h', y: -0.28, font: { family: WORDFONT, color: COLOR.text } }, showlegend: false,
+    xaxis: { ...axis(xaxis, opts.cat), ...(opts.cat ? { tickangle: 0 } : {}) }, yaxis: axis(yaxis, false), ...rest,
   };
 }
 
 // ---- model palette (dissertation colours adapted to dark; ZIP-MF recoloured so green stays reserved for accents / hits)
+export const COLOR = { lime: '#b8f23a', violet: '#9885ff', grey: '#8b93c4', text: '#a8accb', grid: '#262a47' };
 export const MODEL = {
-  PF: { label: 'PF', color: '#5b9dff' }, HPF: { label: 'HPF', color: '#ff8a3d' }, ZIPMF: { label: 'ZIP-MF', color: '#4dd0e1' },
-  ZIPHPF: { label: 'ZIP-HPF', color: '#ff6b6b' }, ZIPHPF_Pooled: { label: 'ZIP-HPF Pooled', color: '#b388ff' },
-  Popularity: { label: 'Popularity', color: '#9a9a9a' }, BIF: { label: 'BIF', color: '#d4d4d4' },
+  PF: { label: 'PF', color: '#5fb0ff', full: 'Poisson Matrix Factorisation' }, HPF: { label: 'HPF', color: '#ff9a4d', full: 'Hierarchical Poisson Matrix Factorisation' },
+  ZIPMF: { label: 'ZIP-MF', color: '#4fd9c8', full: 'Zero-Inflated Poisson Matrix Factorisation' }, ZIPHPF: { label: 'ZIP-HPF', color: '#ff6f91', full: 'Zero-Inflated Hierarchical Poisson Matrix Factorisation' },
+  ZIPHPF_Pooled: { label: 'ZIP-HPF Pooled', color: '#9885ff', full: 'Zero-Inflated Hierarchical Poisson Matrix Factorisation with Pooled Exposure' },
+  Popularity: { label: 'Popularity', color: '#9a9fbe' }, BIF: { label: 'BIF', color: '#d9dcf2' },
 };
 export const MODEL_KEYS = ['PF', 'HPF', 'ZIPMF', 'ZIPHPF', 'ZIPHPF_Pooled'];
+export const tickName = (k) => MODEL[k].label.replace(' Pooled', '<br>Pooled');   // two-line axis label so long names never get clipped
 
 // ---- numbers
 export const fmt = (x, d = 3) => (Number.isFinite(x) ? x.toFixed(d) : 'n/a');
+// Numbers and symbols in tables, widgets and readouts are typeset by KaTeX like the rest of the maths.
+export const num = (x, d = 3) => M(Number.isFinite(x) ? Number(x).toFixed(d) : '\\text{n/a}');
+export const pm = (m, s, d = 3) => (m === null || m === undefined ? M('\\text{n/a}') : M(`${Number(m).toFixed(d)} \\pm ${Number(s).toFixed(d)}`));
+export function setTex(el, tex) { if (globalThis.katex) globalThis.katex.render(tex, el, { throwOnError: false, strict: 'ignore' }); else el.textContent = tex; }
+// A plot with an HTML caption (KaTeX) above it and an optional key below it.
+export const pframe = (id, captionTex, cls = '', key = '') => `<figure class="pframe"><figcaption>${captionTex}</figcaption><div class="plot ${cls}" id="${id}" role="img" aria-label="Plot"></div>${key ? `<div class="key">${key}</div>` : ''}</figure>`;
 export const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 export function lgamma(x) {                                // Lanczos approximation, x > 0
   const g = 7, c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
