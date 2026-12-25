@@ -1,6 +1,6 @@
 // Compare JS data generators with simulation.py's on summary statistics (different RNGs, so distributional match only).
 import { execSync } from 'child_process';
-import { generate, MODELS } from '../engine/index.js';
+import { generate, MODELS } from '../site/engine/index.js';
 const SIM = process.argv[2];
 const py = JSON.parse(execSync(`python3 - <<'PY'
 import numpy as np, json

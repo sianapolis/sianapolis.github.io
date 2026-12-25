@@ -1,2 +1,13 @@
-{ "name": "zip-site-engine", "version": "0.1.0", "type": "module", "private": true,
-  "scripts": { "test": "node tests/run_all.mjs", "bench": "node tests/bench.mjs" } }
+{
+  "name": "zip-site-engine",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node tests/run_all.mjs",
+    "bench": "node tests/bench.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.0"
+  }
+}

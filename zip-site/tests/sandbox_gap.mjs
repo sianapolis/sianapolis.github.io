@@ -1,5 +1,5 @@
 // Does the headline result (pooled exposure recovers pi far better than independent Beta priors) survive at sandbox sizes?
-import { generate, caviGen, gibbsGen, runSync, mse } from '../engine/index.js';
+import { generate, caviGen, gibbsGen, runSync, mse } from '../site/engine/index.js';
 const mean = (x) => x.reduce((a, b) => a + b, 0) / x.length;
 for (const [U, I, K] of [[30, 100, 8], [40, 150, 15], [60, 200, 20]]) {
   const ind = { CAVI: [], Gibbs: [] }, pool = { CAVI: [], Gibbs: [] }; const t0 = performance.now();

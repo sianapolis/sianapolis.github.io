@@ -1,4 +1,4 @@
-import { MODELS, generate, caviGen, gibbsGen, runSync } from '../engine/index.js';
+import { MODELS, generate, caviGen, gibbsGen, runSync } from '../site/engine/index.js';
 const med = (a) => a.sort((x, y) => x - y)[a.length >> 1];
 const sizes = [[30, 100, 10], [40, 150, 15], [60, 200, 20]];
 const out = [];

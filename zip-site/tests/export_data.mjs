@@ -1,6 +1,6 @@
 // Generate small datasets with the JS generator so Python and JS fit IDENTICAL data.
 import fs from 'fs';
-import { generate, MODELS } from '../engine/index.js';
+import { generate, MODELS } from '../site/engine/index.js';
 const U = 30, I = 100, K = 10;
 fs.mkdirSync('tests/fixtures', { recursive: true });
 for (const m of MODELS) {

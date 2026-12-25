@@ -9,6 +9,7 @@ const steps = [
   ['CAVI + Gibbs parity vs python', 'node', ['tests/test_parity.mjs']],
   ['data generators vs python', 'node', ['tests/test_generators.mjs', SIM]],
   ['job runner, limits, cancel', 'node', ['tests/test_job.mjs']],
+  ['site pages in a headless DOM (needs: npm install)', 'node', ['tests/test_site.mjs']],
 ];
 let bad = 0;
 for (const [name, cmd, args] of steps) {

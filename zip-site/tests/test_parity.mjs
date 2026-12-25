@@ -1,6 +1,6 @@
 // (1) CAVI: JS vs the original Python on identical data. (2) Gibbs: JS vs Python summary statistics over seeds.
 import fs from 'fs';
-import { MODELS, caviGen, gibbsGen, runSync, lambdaOf, logLambdaMetrics, mse } from '../engine/index.js';
+import { MODELS, caviGen, gibbsGen, runSync, lambdaOf, logLambdaMetrics, mse } from '../site/engine/index.js';
 let fails = 0;
 const report = (n, ok, d) => { if (!ok) fails++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}  ${d}`); };
 const maxRel = (a, b) => { let m = 0; for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i]) / (Math.abs(b[i]) + 1e-12)); return m; };

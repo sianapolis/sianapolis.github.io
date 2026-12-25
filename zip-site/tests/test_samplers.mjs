@@ -1,5 +1,5 @@
-import { RNG } from '../engine/rng.js';
-import { digamma, expit } from '../engine/special.js';
+import { RNG } from '../site/engine/rng.js';
+import { digamma, expit } from '../site/engine/special.js';
 
 let fails = 0;
 const report = (name, ok, detail) => { if (!ok) fails++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${detail}`); };

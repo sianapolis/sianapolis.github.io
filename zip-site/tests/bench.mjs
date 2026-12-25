@@ -1,5 +1,5 @@
 // ms per iteration for every model x algorithm x size (Node/V8). Phones are typically 2-4x slower.
-import { MODELS, generate, caviGen, gibbsGen, runSync } from '../engine/index.js';
+import { MODELS, generate, caviGen, gibbsGen, runSync } from '../site/engine/index.js';
 const sizes = [[20, 80, 8], [40, 150, 15], [60, 200, 20], [100, 500, 50]];
 const rows = [];
 for (const [U, I, K] of sizes) {

@@ -1,20 +1,38 @@
-# ZIP simulation engine (browser + Node)
+# Exposure-aware music recommendation: portfolio site (v0.1)
 
-Pure-JavaScript port of the five models in `simulation.py` (PF, HPF, ZIP-MF, ZIP-HPF, ZIP-HPF Pooled): data generators,
-CAVI, and Gibbs (including an exact Polya-Gamma sampler). No dependencies, ES modules, runs in a Web Worker.
+    site/        the website. This is what you deploy.
+    tests/       validation: engine vs your Python, sampler tests, headless page tests (not deployed)
+    README.md
 
-    engine/rng.js      seedable RNG + exact Gamma/Beta/Poisson/Binomial/Multinomial/Polya-Gamma samplers
-    engine/models.js   generate(), caviGen(), gibbsGen()   (generators: yield per iteration, return the fit)
-    engine/metrics.js  MSE and log-lambda R^2 (45-degree-line definition used in the dissertation)
-    engine/limits.js   hard caps + cost estimate for the live sandbox
-    engine/job.js      time-sliced, cancellable job runner (used by the worker)
-    worker/sim-worker.js   postMessage API: check / run / cancel
+## What is built
+Home, Math (five models, two widgets), Simulation (parameters, dissertation results, live sandbox, scaling measurements),
+Last.fm (dataset description; the interactive parts are waiting for the refit), About (placeholders marked).
+The live sandbox runs the JavaScript engine in `site/engine/` in a Web Worker.
 
-Validation: `SIM_PY=/path/to/simulation.py node tests/run_all.mjs`
-Benchmarks: `node tests/bench_caps.mjs`, `node tests/sandbox_gap.mjs`
+## Preview on your laptop
+Do not double-click index.html: browsers block modules and workers for local files.
 
-## Initialisation (important)
-`simulation.py` starts all K factors identically. In exact arithmetic they then never separate, and the CAVI result is decided by
-floating-point rounding noise. This engine defaults to a seeded random start, x(1 + 0.1*U(0,1)), as in `zip-library`.
-Pass `init: 'symmetric'` to reproduce simulation.py's start (a JS port then stays exactly symmetric, i.e. degenerate), or
-`init: {Theta, B}` to inject a start (used by the parity tests).
+    cd site
+    python3 -m http.server 8000      # then open http://localhost:8000
+
+## Deploy (GitHub Pages)
+1. Create a public repo named `sianapolis.github.io`.
+2. Copy the CONTENTS of `site/` into the repo root (so `index.html` sits at the top level) and push.
+3. Repo Settings, Pages, "Deploy from a branch", branch `main`, folder `/ (root)`.
+The site appears at https://sianapolis.github.io/ within a couple of minutes. To update, edit, commit and push.
+
+## Replace the placeholders
+* Bio, headline, links: `site/js/pages/about.js` (the `PROFILE` block at the top).
+* CV: save your amended PDF as `site/assets/CV.pdf` (it currently holds a placeholder page).
+* Portrait: the circle with initials in `about.js`; swap in an `<img>` when you have one.
+* The dissertation PDF is not included, by design.
+
+## Tests
+    npm install
+    SIM_PY=/path/to/simulation.py node tests/run_all.mjs      # needs python3 with numpy, scipy, polyagamma, tqdm
+What they cover: samplers (including Polya-Gamma), the JS CAVI against your original Python from an identical start, Gibbs against
+Python statistically, generators, the job runner, and a headless-DOM run of every page.
+What they do NOT cover: layout and visuals, real-browser behaviour, and speed on phones. Check those by hand.
+
+## Third-party files in site/vendor
+KaTeX (MIT), Plotly.js (MIT), Figtree and IBM Plex Mono (SIL Open Font License); licences are in `vendor/`.

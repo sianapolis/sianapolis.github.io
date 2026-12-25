@@ -57,12 +57,13 @@ export function generate(model, U, I, K, seed, params) {
     for (let a = 0; a < U; a++) for (let b = 0; b < I; b++) pi[a * I + b] = expit(c[a] + d[b]);
   }
   const lambda = new Float64Array(U * I); matABt(Theta, B, U, I, K, lambda);
-  const Y = new Float64Array(U * I);
+  const Y = new Float64Array(U * I), Z = new Uint8Array(U * I);        // Z = 1: exposed (Poisson process active)
   for (let a = 0; a < U * I; a++) {
     const exposed = pi === null ? 1 : rng.bernoulli(pi[a]);
+    Z[a] = exposed;
     Y[a] = exposed ? rng.poisson(lambda[a]) : 0;
   }
-  return { Y, Theta, B, pi, c, d, r, v, lambda, U, I, K };
+  return { Y, Z, Theta, B, pi, c, d, r, v, lambda, U, I, K };
 }
 
 // ---------------------------------------------------------------- CAVI

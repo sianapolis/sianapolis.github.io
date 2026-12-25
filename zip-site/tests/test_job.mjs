@@ -1,5 +1,5 @@
-import { runJob } from '../engine/job.js';
-import { checkJob, BUDGET_MS } from '../engine/limits.js';
+import { runJob } from '../site/engine/job.js';
+import { checkJob, BUDGET_MS } from '../site/engine/limits.js';
 let fails = 0;
 const report = (n, ok, d) => { if (!ok) fails++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}  ${d}`); };
 const yieldFn = () => new Promise((r) => setImmediate(r));
